@@ -4,15 +4,23 @@
   "main": "index.js",
   "dependencies": {
     "expo": "~58.1.5",
+    "expo-notifications": "~58.1.12",
+    "expo-secure-store": "~58.0.4",
     "expo-status-bar": "~58.0.6",
+    "fast-xml-parser": "^5.12.2",
     "react": "19.3.0",
-    "react-native": "0.88.2"
+    "react-dom": "19.3.0",
+    "react-native": "0.88.2",
+    "react-native-safe-area-context": "~5.11.1",
+    "react-native-svg": "15.16.0",
+    "react-native-web": "~0.21.4"
   },
   "scripts": {
     "start": "expo start",
     "android": "expo start --android",
     "ios": "expo start --ios",
-    "web": "expo start --web"
+    "web": "expo start --web",
+    "test": "node --experimental-default-type=module --import ./test/resolve.mjs --test test/logic.test.mjs"
   },
   "private": true
 }

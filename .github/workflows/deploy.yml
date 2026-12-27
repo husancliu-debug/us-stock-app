@@ -1,0 +1,37 @@
+name: 部署網頁版
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '17,47 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - name: 設定網址路徑
+        run: node -e 'const fs=require("fs"),j=require("./app.json");j.expo.experiments={baseUrl:"/"+process.env.GITHUB_REPOSITORY.split("/")[1]};fs.writeFileSync("app.json",JSON.stringify(j))'
+      - run: npx expo export --platform web
+      - run: node --experimental-default-type=module --import ./test/resolve.mjs scripts/build-data.mjs
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+      - uses: actions/deploy-pages@v4
+        id: deploy

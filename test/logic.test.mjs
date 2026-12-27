@@ -1,0 +1,52 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { etOffsetHours, fromET, toET } from '../src/time.js';
+import { buildQuote, priceAlerts } from '../src/quote.js';
+import { parseRss } from '../src/api.js';
+import { EVENTS } from '../src/events.js';
+
+test('美東時間與夏令時間', () => {
+  assert.equal(etOffsetHours(new Date('2027-01-15T12:00:00Z')), -5);
+  assert.equal(etOffsetHours(new Date('2027-07-15T12:00:00Z')), -4);
+  assert.equal(fromET('2027-01-13', '08:30').toISOString(), '2027-01-13T13:30:00.000Z');
+  assert.equal(fromET('2027-03-17', '14:00').toISOString(), '2027-03-17T18:00:00.000Z');
+  assert.deepEqual(toET(new Date('2027-01-05T01:00:00Z')), { day: '2027-01-04', minutes: 1200 });
+});
+
+const bar = (day, hhmm, c) => ({ t: fromET(day, hhmm).toISOString(), c });
+const daily = [bar('2027-01-04', '00:00', 100), bar('2027-01-05', '00:00', 110)];
+
+test('三個時段的價格與漲跌幅', () => {
+  const q = buildQuote(daily, [bar('2027-01-05', '08:00', 102), bar('2027-01-05', '15:55', 109), bar('2027-01-05', '17:00', 121)]);
+  assert.equal(q.session, 'after');
+  assert.equal(q.pre.price, 102);
+  assert.ok(Math.abs(q.pre.pct - 2) < 1e-9);
+  assert.equal(q.reg.price, 110);
+  assert.ok(Math.abs(q.after.pct - 10) < 1e-9);
+});
+
+test('只有盤前時，不沿用昨天的盤中與盤後', () => {
+  const q = buildQuote(daily, [bar('2027-01-04', '17:00', 101), bar('2027-01-05', '08:00', 95)]);
+  assert.equal(q.session, 'pre');
+  assert.equal(q.reg, null);
+  assert.equal(q.after, null);
+  assert.equal(q.prevClose, 100);
+  assert.equal(buildQuote(daily, []), null);
+});
+
+test('提醒超過門檻且只發一次', () => {
+  const q = { day: '2027-01-05', session: 'after', after: { price: 121, pct: 10 } };
+  const [a] = priceAlerts({ NVDA: q }, 5, []);
+  assert.match(a.title, /NVDA 盤後上漲 10.0%/);
+  assert.equal(priceAlerts({ NVDA: q }, 5, [a.id]).length, 0);
+  assert.equal(priceAlerts({ NVDA: q }, 20, []).length, 0);
+});
+
+test('RSS 解析', () => {
+  const xml = '\uFEFF<?xml version="1.0"?><rss><channel><item><title><![CDATA[Speech A & B]]></title><link><![CDATA[https://example.gov/a]]></link><pubDate>Tue, 05 Jan 2027 15:00:00 GMT</pubDate></item></channel></rss>';
+  assert.deepEqual(parseRss(xml), [{ title: 'Speech A & B', url: 'https://example.gov/a', time: Date.parse('2027-01-05T15:00:00Z') }]);
+});
+
+test('行事曆依時間排序', () => {
+  assert.ok(EVENTS.every((e, i) => !i || EVENTS[i - 1].date <= e.date));
+});
