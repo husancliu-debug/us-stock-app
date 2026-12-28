@@ -64,3 +64,21 @@ export function summarize(holdings, quotes, { sellRate = 0, fxNow = null } = {})
     missing: rows.length - priced.length,
   };
 }
+
+// 每行：代號 股數 平均股價。同代號以匯入內容覆蓋，重複匯入不會加倍。
+export function importHoldings(holdings, text) {
+  const map = new Map(holdings.map((h) => [h.symbol, h]));
+  const imported = [];
+  const skipped = [];
+  for (const line of text.split('\n').map((l) => l.trim()).filter(Boolean)) {
+    const parts = line.split(/[\s，、]+/);
+    const h = parts.length === 3 ? parseHolding(...parts) : null;
+    if (!h || (!map.has(h.symbol) && map.size >= 20)) {
+      skipped.push(parts[0]);
+      continue;
+    }
+    map.set(h.symbol, h);
+    imported.push(h.symbol);
+  }
+  return { list: [...map.values()], imported, skipped };
+}

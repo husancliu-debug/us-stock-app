@@ -5,7 +5,7 @@ import { StatusBar } from 'expo-status-bar';
 import Svg, { Line, Polyline, Rect } from 'react-native-svg';
 import { fetchMarket, fetchNews, translateUrl } from './src/api';
 import { buildQuote, priceAlerts, SESSION_NAME } from './src/quote';
-import { addLot, parseHolding, summarize } from './src/portfolio';
+import { addLot, importHoldings, parseHolding, summarize } from './src/portfolio';
 import { upcoming } from './src/events';
 import { askPermission, canNotify, load, notify, save, scheduleEventReminders } from './src/device';
 import { formatLocal } from './src/time';
@@ -134,6 +134,7 @@ function Portfolio({ holdings, saveHoldings, quotes, settings, update, hasKeys }
   const [editing, setEditing] = useState(null);
   const [rates, setRates] = useState({ sellRate: String(settings.sellRate || ''), fxNow: String(settings.fxNow || '') });
   const [message, setMessage] = useState('');
+  const [bulk, setBulk] = useState('');
   const { redUp } = settings;
   const total = summarize(holdings, quotes, settings);
   const input = (label, value, onChangeText, keyboardType = 'decimal-pad') => (
@@ -155,6 +156,12 @@ function Portfolio({ holdings, saveHoldings, quotes, settings, update, hasKeys }
     saveHoldings([...rest, next]);
     reset();
     setMessage(!editing && old ? `${next.symbol} 加買完成：共 ${+next.shares.toFixed(4)} 股，平均股價 ${money(next.cost)}。` : `${next.symbol} 已儲存。`);
+  };
+  const runImport = () => {
+    const { list, imported, skipped } = importHoldings(holdings, bulk);
+    if (imported.length) saveHoldings(list);
+    if (!skipped.length) setBulk('');
+    setMessage(`已匯入 ${imported.length} 支。${skipped.length ? `未匯入：${skipped.join('、')}（請確認每行都有代號、股數、平均股價）` : ''}`);
   };
   const saveRates = () => {
     const sellRate = Number(rates.sellRate || 0);
@@ -208,6 +215,14 @@ function Portfolio({ holdings, saveHoldings, quotes, settings, update, hasKeys }
         <Button label={editing ? '儲存修改' : '儲存這筆買進'} onPress={submit} />
         {!!editing && <Button label="取消修改" onPress={reset} />}
         <Text style={s.dim}>同一支股票再買一次，會自動合併並重算平均股價。</Text>
+      </View>
+      <View style={s.card}>
+        <Text style={s.h2}>批次匯入</Text>
+        <Text style={s.dim}>每行一支：代號 股數 平均股價，用空格分開。同代號會覆蓋原紀錄。</Text>
+        <TextInput accessibilityLabel="批次匯入內容" multiline autoCapitalize="characters" autoCorrect={false} value={bulk}
+          onChangeText={setBulk} style={[s.input, { minHeight: 140, textAlignVertical: 'top' }]} />
+        <Button label="匯入" onPress={runImport} />
+        {!!message && <Text style={{ color: C.yellow }}>{message}</Text>}
       </View>
       <View style={s.card}>
         <Text style={s.h2}>賣出費用與目前匯率</Text>

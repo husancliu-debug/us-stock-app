@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { etOffsetHours, fromET, toET } from '../src/time.js';
 import { buildQuote, priceAlerts, priceLevel } from '../src/quote.js';
-import { addLot, parseHolding, summarize } from '../src/portfolio.js';
+import { addLot, importHoldings, parseHolding, summarize } from '../src/portfolio.js';
 import { parseRss } from '../src/api.js';
 import { EVENTS } from '../src/events.js';
 
@@ -91,4 +91,12 @@ test('手續費、稅與匯率算進賺賠', () => {
   assert.ok(Math.abs(t.gain - (1100 - 11 - 1005)) < 1e-9);
   assert.ok(Math.abs(t.twdGain - (1089 * 31 - 1005 * 30)) < 1e-9);
   assert.equal(summarize(held, { A: { reg: { price: 110 } } }).twdGain, null);
+});
+
+test('批次匯入持股', () => {
+  const r = importHoldings([], 'AAA 1.5 100\n\nBBB 20 1,200.5\nCCC 3\n');
+  assert.deepEqual(r.imported, ['AAA', 'BBB']);
+  assert.deepEqual(r.skipped, ['CCC']);
+  assert.equal(r.list[1].cost, 1200.5);
+  assert.equal(importHoldings(r.list, 'AAA 2 90').list[0].shares, 2);
 });
