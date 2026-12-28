@@ -211,7 +211,7 @@ function Settings({ settings, keys, update, saveKeys }) {
       {WEB ? (
       <View style={s.card}>
         <Text style={s.h2}>提醒</Text>
-        <Text style={s.body}>把大事加進 iPhone 行事曆，公布前 1 小時由行事曆提醒。</Text>
+        <Text style={s.body}>把大事加進行事曆，公布前 1 小時由行事曆提醒。</Text>
         <Button label="加到行事曆" onPress={() => window.location.assign('events.ics')} />
         <Text style={[s.body, { marginTop: 8 }]}>股價波動超過此幅度時，在行情頁標示：</Text>
         <View style={s.row}>
@@ -352,7 +352,7 @@ export default function App() {
 }
 
 const s = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: C.bg },
+  screen: { flex: 1, backgroundColor: C.bg, width: '100%', maxWidth: 760, alignSelf: 'center' },
   title: { color: C.text, fontSize: 22, fontWeight: '700', paddingHorizontal: 16, paddingVertical: 10 },
   content: { padding: 12, gap: 10 },
   card: { backgroundColor: C.card, borderRadius: 12, padding: 14, gap: 4 },
