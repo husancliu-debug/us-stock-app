@@ -5,13 +5,13 @@ import { StatusBar } from 'expo-status-bar';
 import Svg, { Line, Polyline, Rect } from 'react-native-svg';
 import { fetchMarket, fetchNews, translateUrl } from './src/api';
 import { buildQuote, priceAlerts, SESSION_NAME } from './src/quote';
-import { parseHolding, summarize } from './src/portfolio';
+import { addLot, parseHolding, summarize } from './src/portfolio';
 import { upcoming } from './src/events';
 import { askPermission, canNotify, load, notify, save, scheduleEventReminders } from './src/device';
 import { formatLocal } from './src/time';
 
 const WEB = Platform.OS === 'web';
-const DEFAULTS = { symbols: ['NVDA', 'AAPL', 'TSLA', 'MSFT', 'VOO'], threshold: 5, redUp: true, feed: 'sip', priceAlert: false, eventAlert: false };
+const DEFAULTS = { symbols: ['NVDA', 'AAPL', 'TSLA', 'MSFT', 'VOO'], threshold: 5, redUp: true, feed: 'sip', priceAlert: false, eventAlert: false, sellRate: 0, fxNow: null };
 // 用 ETF 代表大盤，免費資料沒有指數本身
 const INDEXES = { SPY: '標普500', QQQ: '那斯達克100', DIA: '道瓊' };
 
@@ -126,56 +126,95 @@ function Quotes({ settings, quotes, error, loading, hasKeys, refresh, goSettings
 }
 
 const money = (v) => (v == null ? '—' : `$${v.toFixed(2)}`);
-const gainText = (v, pct) => (v == null ? '—' : `${v >= 0 ? '▲ 賺' : '▼ 賠'} $${Math.abs(v).toFixed(2)}（${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%）`);
+const gainText = (v, pct, unit = '$') => (v == null ? '—' : `${v >= 0 ? '▲ 賺' : '▼ 賠'} ${unit}${Math.abs(v).toFixed(unit === '$' ? 2 : 0)}（${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%）`);
+const EMPTY = { symbol: '', shares: '', cost: '', fees: '', fx: '' };
 
-function Portfolio({ holdings, saveHoldings, quotes, redUp, hasKeys }) {
-  const [form, setForm] = useState({ symbol: '', shares: '', cost: '' });
+function Portfolio({ holdings, saveHoldings, quotes, settings, update, hasKeys }) {
+  const [form, setForm] = useState(EMPTY);
+  const [editing, setEditing] = useState(null);
+  const [rates, setRates] = useState({ sellRate: String(settings.sellRate || ''), fxNow: String(settings.fxNow || '') });
   const [message, setMessage] = useState('');
-  const total = summarize(holdings, quotes);
-  const field = (key, label, keyboardType) => (
-    <TextInput accessibilityLabel={label} placeholder={label} placeholderTextColor={C.dim} autoCapitalize="characters" autoCorrect={false}
-      keyboardType={keyboardType} value={form[key]} onChangeText={(v) => setForm({ ...form, [key]: v })} style={s.input} />
+  const { redUp } = settings;
+  const total = summarize(holdings, quotes, settings);
+  const input = (label, value, onChangeText, keyboardType = 'decimal-pad') => (
+    <View>
+      <Text style={s.dim}>{label}</Text>
+      <TextInput accessibilityLabel={label} autoCapitalize="characters" autoCorrect={false} keyboardType={keyboardType}
+        value={value} onChangeText={onChangeText} style={s.input} />
+    </View>
   );
+  const field = (key, label, keyboardType) => input(label, form[key], (v) => setForm({ ...form, [key]: v }), keyboardType);
+  const reset = () => { setForm(EMPTY); setEditing(null); };
   const submit = () => {
-    const h = parseHolding(form.symbol, form.shares, form.cost);
-    if (!h) return setMessage('請確認代號，股數和買入價要大於 0。');
-    const rest = holdings.filter((x) => x.symbol !== h.symbol);
+    const lot = parseHolding(form.symbol, form.shares, form.cost, form.fees, form.fx);
+    if (!lot) return setMessage('請確認代號；股數和股價要大於 0，費用和匯率不能是負數。');
+    const old = holdings.find((x) => x.symbol === (editing ?? lot.symbol));
+    const rest = holdings.filter((x) => x.symbol !== lot.symbol && x.symbol !== editing);
     if (rest.length >= 20) return setMessage('最多記錄 20 支股票。');
-    saveHoldings([...rest, h]);
-    setForm({ symbol: '', shares: '', cost: '' });
-    setMessage(`${h.symbol} 已儲存。`);
+    const next = editing ? lot : addLot(old, lot);
+    saveHoldings([...rest, next]);
+    reset();
+    setMessage(!editing && old ? `${next.symbol} 加買完成：共 ${+next.shares.toFixed(4)} 股，平均股價 ${money(next.cost)}。` : `${next.symbol} 已儲存。`);
+  };
+  const saveRates = () => {
+    const sellRate = Number(rates.sellRate || 0);
+    const fxNow = rates.fxNow.trim() ? Number(rates.fxNow) : null;
+    if (!(sellRate >= 0 && sellRate < 100) || (fxNow !== null && !(fxNow > 0))) return setMessage('請確認賣出費率和匯率。');
+    update({ sellRate, fxNow });
+    setMessage('費率與匯率已儲存。');
+  };
+  const edit = (r) => {
+    setEditing(r.symbol);
+    setForm({ symbol: r.symbol, shares: String(r.shares), cost: String(r.cost), fees: String(r.fees), fx: String(r.fx ?? '') });
+    setMessage('');
   };
   return (
     <>
       {!hasKeys && <Text style={s.error}>先到設定頁填入行情金鑰，才能算出市值和賺賠。</Text>}
+      {!!message && <Text style={{ color: C.yellow }}>{message}</Text>}
       {holdings.length > 0 && (
         <View style={s.card}>
           <Text style={s.dim}>持股總市值</Text>
           <Text style={[s.h2, { fontSize: 24 }]}>{total.pct == null ? '—' : money(total.value)}</Text>
           <Text style={{ color: color(total.pct == null ? null : total.gain, redUp) }}>{total.pct == null ? '尚無報價' : gainText(total.gain, total.pct)}</Text>
+          {total.twdGain != null && <Text style={{ color: color(total.twdGain, redUp) }}>台幣：{gainText(total.twdGain, total.twdPct, 'NT$')}</Text>}
           {total.missing > 0 && <Text style={s.dim}>有 {total.missing} 支沒有報價，未計入合計。</Text>}
         </View>
       )}
       {total.rows.map((r) => (
         <View key={r.symbol} style={s.card}>
           <Text style={s.symbol}>{r.symbol}</Text>
-          <Text style={s.body}>{r.shares} 股・買入價 {money(r.cost)}・現價 {money(r.price)}</Text>
+          <Text style={[s.h2, { marginTop: 4 }]}>平均股價 {money(r.cost)}</Text>
+          <Text style={s.body}>{+r.shares.toFixed(4)} 股・現價 {money(r.price)}</Text>
+          <Text style={s.dim}>含買入費用每股成本 {money(r.unitCost)}・投入 {money(r.paid)}</Text>
           <Text style={s.body}>市值 {money(r.value)}</Text>
+          {r.sellCost > 0 && <Text style={s.dim}>預估賣出費用 {money(r.sellCost)}</Text>}
           <Text style={{ color: color(r.gain, redUp) }}>{gainText(r.gain, r.pct)}</Text>
+          {r.twdGain != null && <Text style={{ color: color(r.twdGain, redUp) }}>台幣：{gainText(r.twdGain, r.twdPct, 'NT$')}</Text>}
           <View style={s.row}>
-            <Button label="修改" onPress={() => setForm({ symbol: r.symbol, shares: String(r.shares), cost: String(r.cost) })} />
-            <Button label="刪除" onPress={() => saveHoldings(holdings.filter((x) => x.symbol !== r.symbol))} />
+            <Button label="加買" onPress={() => { setEditing(null); setForm({ ...EMPTY, symbol: r.symbol }); setMessage(`請在下方填入這次加買的 ${r.symbol}。`); }} />
+            <Button label="修改" onPress={() => edit(r)} />
+            <Button label="刪除" onPress={() => { saveHoldings(holdings.filter((x) => x.symbol !== r.symbol)); if (editing === r.symbol) reset(); }} />
           </View>
         </View>
       ))}
       <View style={s.card}>
-        <Text style={s.h2}>新增或修改持股</Text>
-        {field('symbol', '股票代號，例如 NVDA', 'default')}
-        {field('shares', '持有股數', 'decimal-pad')}
-        {field('cost', '每股平均買入價 (美元)', 'decimal-pad')}
-        <Button label="儲存持股" onPress={submit} />
-        {!!message && <Text style={{ color: C.yellow }}>{message}</Text>}
-        <Text style={s.dim}>只存在這台裝置。同代號會覆蓋原紀錄，分批買進請填合計股數和平均價。賺賠未扣手續費、稅和匯率。</Text>
+        <Text style={s.h2}>{editing ? `修改 ${editing}（覆蓋原紀錄）` : '買進或加買'}</Text>
+        {field('symbol', '股票代號', 'default')}
+        {field('shares', editing ? '總股數' : '這次買的股數')}
+        {field('cost', editing ? '平均股價 (美元)' : '這次成交價 (美元)')}
+        {field('fees', '手續費與稅 (美元，可不填)')}
+        {field('fx', '買入匯率 (台幣，可不填)')}
+        <Button label={editing ? '儲存修改' : '儲存這筆買進'} onPress={submit} />
+        {!!editing && <Button label="取消修改" onPress={reset} />}
+        <Text style={s.dim}>同一支股票再買一次，會自動合併並重算平均股價。</Text>
+      </View>
+      <View style={s.card}>
+        <Text style={s.h2}>賣出費用與目前匯率</Text>
+        {input('預估賣出手續費與稅 (%)', rates.sellRate, (v) => setRates({ ...rates, sellRate: v }))}
+        {input('目前匯率 (1 美元 = 幾元台幣)', rates.fxNow, (v) => setRates({ ...rates, fxNow: v }))}
+        <Button label="儲存費率與匯率" onPress={saveRates} />
+        <Text style={s.dim}>費率和匯率請依你的券商與銀行填寫，匯率不會自動更新。不含股利和所得稅，以券商對帳單為準。</Text>
       </View>
     </>
   );
@@ -398,7 +437,7 @@ export default function App() {
         {!ready ? <ActivityIndicator color={C.blue} /> : (
           <ScrollView key={tab} contentContainerStyle={s.content} keyboardShouldPersistTaps="handled">
             {tab === '行情' && <Quotes settings={settings} quotes={quotes} error={error} loading={loading} hasKeys={hasKeys} refresh={refresh} goSettings={() => setTab('設定')} />}
-            {tab === '持股' && <Portfolio holdings={holdings} saveHoldings={saveHoldings} quotes={quotes} redUp={settings.redUp} hasKeys={hasKeys} />}
+            {tab === '持股' && <Portfolio holdings={holdings} saveHoldings={saveHoldings} quotes={quotes} settings={settings} update={update} hasKeys={hasKeys} />}
             {tab === '消息' && <News news={news} loading={newsLoading} refresh={refreshNews} hasKeys={hasKeys} />}
             {tab === '大事' && <Calendar />}
             {tab === '設定' && <Settings settings={settings} keys={keys} update={update} saveKeys={saveKeys} />}

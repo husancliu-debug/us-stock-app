@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { etOffsetHours, fromET, toET } from '../src/time.js';
 import { buildQuote, priceAlerts, priceLevel } from '../src/quote.js';
-import { parseHolding, summarize } from '../src/portfolio.js';
+import { addLot, parseHolding, summarize } from '../src/portfolio.js';
 import { parseRss } from '../src/api.js';
 import { EVENTS } from '../src/events.js';
 
@@ -62,7 +62,7 @@ test('價位偏高、正常、偏低', () => {
 });
 
 test('持股市值與賺賠', () => {
-  assert.deepEqual(parseHolding(' nvda ', '2.5', '1,000'), { symbol: 'NVDA', shares: 2.5, cost: 1000 });
+  assert.deepEqual(parseHolding(' nvda ', '2.5', '1,000'), { symbol: 'NVDA', shares: 2.5, cost: 1000, fees: 0, fx: null });
   assert.equal(parseHolding('NVDA', '0', '10'), null);
   assert.equal(parseHolding('NVDA', 'abc', '10'), null);
   const t = summarize([{ symbol: 'A', shares: 10, cost: 100 }, { symbol: 'B', shares: 1, cost: 5 }], { A: { reg: { price: 110 } } });
@@ -70,4 +70,25 @@ test('持股市值與賺賠', () => {
   assert.equal(t.gain, 100);
   assert.ok(Math.abs(t.pct - 10) < 1e-9);
   assert.equal(t.missing, 1);
+});
+
+test('加買自動算平均股價', () => {
+  const a = parseHolding('NVDA', '10', '90', '1', '30');
+  const b = parseHolding('NVDA', '10', '110', '1', '32');
+  const h = addLot(a, b);
+  assert.equal(h.shares, 20);
+  assert.equal(h.cost, 100);
+  assert.equal(h.fees, 2);
+  assert.ok(Math.abs(h.fx - (901 * 30 + 1101 * 32) / 2002) < 1e-9);
+  assert.equal(addLot(a, { ...b, fx: null }).fx, null);
+  assert.equal(parseHolding('NVDA', '1', '1', '-1'), null);
+});
+
+test('手續費、稅與匯率算進賺賠', () => {
+  const held = [{ symbol: 'A', shares: 10, cost: 100, fees: 5, fx: 30 }];
+  const t = summarize(held, { A: { reg: { price: 110 } } }, { sellRate: 1, fxNow: 31 });
+  assert.equal(t.rows[0].unitCost, 100.5);
+  assert.ok(Math.abs(t.gain - (1100 - 11 - 1005)) < 1e-9);
+  assert.ok(Math.abs(t.twdGain - (1089 * 31 - 1005 * 30)) < 1e-9);
+  assert.equal(summarize(held, { A: { reg: { price: 110 } } }).twdGain, null);
 });
