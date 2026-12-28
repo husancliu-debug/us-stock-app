@@ -5,6 +5,7 @@ import { StatusBar } from 'expo-status-bar';
 import Svg, { Line, Polyline, Rect } from 'react-native-svg';
 import { fetchMarket, fetchNews, translateUrl } from './src/api';
 import { buildQuote, priceAlerts, SESSION_NAME } from './src/quote';
+import { parseHolding, summarize } from './src/portfolio';
 import { upcoming } from './src/events';
 import { askPermission, canNotify, load, notify, save, scheduleEventReminders } from './src/device';
 import { formatLocal } from './src/time';
@@ -120,6 +121,62 @@ function Quotes({ settings, quotes, error, loading, hasKeys, refresh, goSettings
           </Pressable>
         );
       })}
+    </>
+  );
+}
+
+const money = (v) => (v == null ? '—' : `$${v.toFixed(2)}`);
+const gainText = (v, pct) => (v == null ? '—' : `${v >= 0 ? '▲ 賺' : '▼ 賠'} $${Math.abs(v).toFixed(2)}（${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%）`);
+
+function Portfolio({ holdings, saveHoldings, quotes, redUp, hasKeys }) {
+  const [form, setForm] = useState({ symbol: '', shares: '', cost: '' });
+  const [message, setMessage] = useState('');
+  const total = summarize(holdings, quotes);
+  const field = (key, label, keyboardType) => (
+    <TextInput accessibilityLabel={label} placeholder={label} placeholderTextColor={C.dim} autoCapitalize="characters" autoCorrect={false}
+      keyboardType={keyboardType} value={form[key]} onChangeText={(v) => setForm({ ...form, [key]: v })} style={s.input} />
+  );
+  const submit = () => {
+    const h = parseHolding(form.symbol, form.shares, form.cost);
+    if (!h) return setMessage('請確認代號，股數和買入價要大於 0。');
+    const rest = holdings.filter((x) => x.symbol !== h.symbol);
+    if (rest.length >= 20) return setMessage('最多記錄 20 支股票。');
+    saveHoldings([...rest, h]);
+    setForm({ symbol: '', shares: '', cost: '' });
+    setMessage(`${h.symbol} 已儲存。`);
+  };
+  return (
+    <>
+      {!hasKeys && <Text style={s.error}>先到設定頁填入行情金鑰，才能算出市值和賺賠。</Text>}
+      {holdings.length > 0 && (
+        <View style={s.card}>
+          <Text style={s.dim}>持股總市值</Text>
+          <Text style={[s.h2, { fontSize: 24 }]}>{total.pct == null ? '—' : money(total.value)}</Text>
+          <Text style={{ color: color(total.pct == null ? null : total.gain, redUp) }}>{total.pct == null ? '尚無報價' : gainText(total.gain, total.pct)}</Text>
+          {total.missing > 0 && <Text style={s.dim}>有 {total.missing} 支沒有報價，未計入合計。</Text>}
+        </View>
+      )}
+      {total.rows.map((r) => (
+        <View key={r.symbol} style={s.card}>
+          <Text style={s.symbol}>{r.symbol}</Text>
+          <Text style={s.body}>{r.shares} 股・買入價 {money(r.cost)}・現價 {money(r.price)}</Text>
+          <Text style={s.body}>市值 {money(r.value)}</Text>
+          <Text style={{ color: color(r.gain, redUp) }}>{gainText(r.gain, r.pct)}</Text>
+          <View style={s.row}>
+            <Button label="修改" onPress={() => setForm({ symbol: r.symbol, shares: String(r.shares), cost: String(r.cost) })} />
+            <Button label="刪除" onPress={() => saveHoldings(holdings.filter((x) => x.symbol !== r.symbol))} />
+          </View>
+        </View>
+      ))}
+      <View style={s.card}>
+        <Text style={s.h2}>新增或修改持股</Text>
+        {field('symbol', '股票代號，例如 NVDA', 'default')}
+        {field('shares', '持有股數', 'decimal-pad')}
+        {field('cost', '每股平均買入價 (美元)', 'decimal-pad')}
+        <Button label="儲存持股" onPress={submit} />
+        {!!message && <Text style={{ color: C.yellow }}>{message}</Text>}
+        <Text style={s.dim}>只存在這台裝置。同代號會覆蓋原紀錄，分批買進請填合計股數和平均價。賺賠未扣手續費、稅和匯率。</Text>
+      </View>
     </>
   );
 }
@@ -251,7 +308,7 @@ function Settings({ settings, keys, update, saveKeys }) {
   );
 }
 
-const TABS = ['行情', '消息', '大事', '設定'];
+const TABS = ['行情', '持股', '消息', '大事', '設定'];
 
 export default function App() {
   const [tab, setTab] = useState('行情');
@@ -259,6 +316,7 @@ export default function App() {
   const [settings, setSettings] = useState(DEFAULTS);
   const [keys, setKeys] = useState({ id: '', secret: '' });
   const [quotes, setQuotes] = useState({});
+  const [holdings, setHoldings] = useState([]);
   const [news, setNews] = useState({ items: [], failed: [] });
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -269,7 +327,8 @@ export default function App() {
 
   useEffect(() => {
     (async () => {
-      const [stored, k, ids] = await Promise.all([load('settings', {}), load('keys', { id: '', secret: '' }), load('sent', [])]);
+      const [stored, k, ids, held] = await Promise.all([load('settings', {}), load('keys', { id: '', secret: '' }), load('sent', []), load('holdings', [])]);
+      setHoldings(held);
       const merged = { ...DEFAULTS, ...stored };
       setSettings(merged);
       setKeys(k);
@@ -284,7 +343,7 @@ export default function App() {
     const mine = ++run.current;
     setLoading(true);
     try {
-      const all = [...new Set([...settings.symbols, ...Object.keys(INDEXES)])];
+      const all = [...new Set([...settings.symbols, ...holdings.map((h) => h.symbol), ...Object.keys(INDEXES)])];
       const { daily, intraday } = await fetchMarket(keys, all, settings.feed);
       if (mine !== run.current) return;
       const next = Object.fromEntries(all.map((sym) => [sym, buildQuote(daily[sym], intraday[sym])]));
@@ -305,7 +364,7 @@ export default function App() {
     } finally {
       if (mine === run.current) setLoading(false);
     }
-  }, [keys, hasKeys, settings.symbols, settings.feed, settings.priceAlert, settings.threshold]);
+  }, [keys, hasKeys, settings.symbols, settings.feed, settings.priceAlert, settings.threshold, holdings]);
 
   const refreshNews = useCallback(async () => {
     setNewsLoading(true);
@@ -328,6 +387,7 @@ export default function App() {
     save('settings', next);
     return next;
   });
+  const saveHoldings = (list) => { setHoldings(list); save('holdings', list); };
   const saveKeys = (k) => { setKeys(k); setQuotes({}); setError(''); save('keys', k); };
 
   return (
@@ -338,6 +398,7 @@ export default function App() {
         {!ready ? <ActivityIndicator color={C.blue} /> : (
           <ScrollView key={tab} contentContainerStyle={s.content} keyboardShouldPersistTaps="handled">
             {tab === '行情' && <Quotes settings={settings} quotes={quotes} error={error} loading={loading} hasKeys={hasKeys} refresh={refresh} goSettings={() => setTab('設定')} />}
+            {tab === '持股' && <Portfolio holdings={holdings} saveHoldings={saveHoldings} quotes={quotes} redUp={settings.redUp} hasKeys={hasKeys} />}
             {tab === '消息' && <News news={news} loading={newsLoading} refresh={refreshNews} hasKeys={hasKeys} />}
             {tab === '大事' && <Calendar />}
             {tab === '設定' && <Settings settings={settings} keys={keys} update={update} saveKeys={saveKeys} />}

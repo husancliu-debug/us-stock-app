@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { etOffsetHours, fromET, toET } from '../src/time.js';
 import { buildQuote, priceAlerts, priceLevel } from '../src/quote.js';
+import { parseHolding, summarize } from '../src/portfolio.js';
 import { parseRss } from '../src/api.js';
 import { EVENTS } from '../src/events.js';
 
@@ -58,4 +59,15 @@ test('價位偏高、正常、偏低', () => {
   assert.equal(priceLevel(history, 100, '2027-01-05').label, '正常');
   assert.equal(priceLevel(history, 89, '2027-01-05').label, '偏低');
   assert.equal(priceLevel(history.slice(1), 100, '2027-01-05'), null);
+});
+
+test('持股市值與賺賠', () => {
+  assert.deepEqual(parseHolding(' nvda ', '2.5', '1,000'), { symbol: 'NVDA', shares: 2.5, cost: 1000 });
+  assert.equal(parseHolding('NVDA', '0', '10'), null);
+  assert.equal(parseHolding('NVDA', 'abc', '10'), null);
+  const t = summarize([{ symbol: 'A', shares: 10, cost: 100 }, { symbol: 'B', shares: 1, cost: 5 }], { A: { reg: { price: 110 } } });
+  assert.equal(t.value, 1100);
+  assert.equal(t.gain, 100);
+  assert.ok(Math.abs(t.pct - 10) < 1e-9);
+  assert.equal(t.missing, 1);
 });
