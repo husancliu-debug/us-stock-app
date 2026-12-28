@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { etOffsetHours, fromET, toET } from '../src/time.js';
-import { buildQuote, priceAlerts } from '../src/quote.js';
+import { buildQuote, priceAlerts, priceLevel } from '../src/quote.js';
 import { parseRss } from '../src/api.js';
 import { EVENTS } from '../src/events.js';
 
@@ -49,4 +49,13 @@ test('RSS 解析', () => {
 
 test('行事曆依時間排序', () => {
   assert.ok(EVENTS.every((e, i) => !i || EVENTS[i - 1].date <= e.date));
+});
+
+test('價位偏高、正常、偏低', () => {
+  // 120 天，收盤價在 90 與 110 之間交替：平均 100、標準差 10
+  const history = Array.from({ length: 120 }, (_, i) => ({ t: new Date(Date.UTC(2026, 0, 1 + i, 5)).toISOString(), c: i % 2 ? 110 : 90 }));
+  assert.equal(priceLevel(history, 111, '2027-01-05').label, '偏高');
+  assert.equal(priceLevel(history, 100, '2027-01-05').label, '正常');
+  assert.equal(priceLevel(history, 89, '2027-01-05').label, '偏低');
+  assert.equal(priceLevel(history.slice(1), 100, '2027-01-05'), null);
 });

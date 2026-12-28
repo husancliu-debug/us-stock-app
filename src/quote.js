@@ -36,10 +36,22 @@ export function buildQuote(daily, intraday) {
 
   return {
     day, prevClose, pre, reg, after, session,
+    level: priceLevel(daily, (after ?? reg ?? pre)?.price, day),
     asOf: today[today.length - 1].t,
     points: today.map((b) => ({ minutes: b.et.minutes, price: b.c })),
     close,
   };
+}
+
+// 正常區間＝過去一年收盤價的平均 ± 1 個標準差。只反映相對自身歷史的高低，不是估值。
+export function priceLevel(daily, price, day) {
+  const closes = (daily ?? []).filter((b) => toET(new Date(b.t)).day < day).slice(-252).map((b) => b.c);
+  if (closes.length < 120 || price == null) return null;
+  const mean = closes.reduce((a, b) => a + b, 0) / closes.length;
+  const sd = Math.sqrt(closes.reduce((a, b) => a + (b - mean) ** 2, 0) / closes.length);
+  const low = mean - sd;
+  const high = mean + sd;
+  return { label: price > high ? '偏高' : price < low ? '偏低' : '正常', low, high, mean, days: closes.length };
 }
 
 export const SESSION_NAME = { pre: '盤前', reg: '盤中', after: '盤後' };

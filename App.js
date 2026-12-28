@@ -38,6 +38,18 @@ function Cell({ label, value, redUp }) {
   );
 }
 
+function Level({ level, detail }) {
+  if (!level) return <Text style={s.dim}>價位：歷史資料不足，無法判斷</Text>;
+  const tone = level.label === '偏高' ? C.yellow : level.label === '偏低' ? C.blue : C.text;
+  return (
+    <View style={{ marginTop: 8 }}>
+      <Text style={{ color: tone, fontSize: 15, fontWeight: '700' }}>價位：{level.label}</Text>
+      <Text style={s.dim}>正常區間 {level.low.toFixed(2)} – {level.high.toFixed(2)}</Text>
+      {detail && <Text style={s.dim}>依過去 {level.days} 個交易日收盤價計算（平均 {level.mean.toFixed(2)}）。偏低不代表便宜或會漲，偏高也不代表會跌。</Text>}
+    </View>
+  );
+}
+
 function Chart({ quote }) {
   const W = 320, H = 120;
   const prices = quote.points.map((p) => p.price).concat(quote.prevClose ?? []);
@@ -103,6 +115,7 @@ function Quotes({ settings, quotes, error, loading, hasKeys, refresh, goSettings
               <Cell label={q?.after ? '盤中收盤' : '盤中'} value={q?.reg} redUp={settings.redUp} />
               <Cell label="盤後" value={q?.after} redUp={settings.redUp} />
             </View>
+            {q && <Level level={q.level} detail={open === sym} />}
             {open === sym && q && <Chart quote={q} />}
           </Pressable>
         );

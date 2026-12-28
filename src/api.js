@@ -39,7 +39,7 @@ async function bars(keys, symbols, timeframe, daysBack, feed) {
 
 export async function fetchMarket(keys, symbols, feed) {
   const [daily, intraday] = await Promise.all([
-    bars(keys, symbols, '1Day', 20, feed),
+    bars(keys, symbols, '1Day', 400, feed),
     bars(keys, symbols, '5Min', 5, feed),
   ]);
   return { daily, intraday };
